@@ -25,7 +25,8 @@ const parseCookies = (cookieHeader) => {
 // cannot grow without bound.
 // shortcut: per-process memory, resets on restart and is not shared across
 // instances; move to Mongo/Redis if the app ever runs more than one instance.
-const rateLimitMiddleware = (limit = 150, windowMs = 15 * 60 * 1000) => {
+// keyFn(req) overrides the default per-IP key; returning null skips limiting.
+const rateLimitMiddleware = (limit = 150, windowMs = 15 * 60 * 1000, keyFn) => {
   const store = new Map(); // ip -> [timestamps]
   setInterval(() => {
     const cutoff = Date.now() - windowMs;
@@ -35,7 +36,8 @@ const rateLimitMiddleware = (limit = 150, windowMs = 15 * 60 * 1000) => {
   }, Math.min(windowMs, 60 * 1000)).unref();
 
   return (req, res, next) => {
-    const ip = req.ip || req.socket.remoteAddress;
+    const ip = keyFn ? keyFn(req) : (req.ip || req.socket.remoteAddress);
+    if (ip === null) return next();
     const now = Date.now();
     const hits = (store.get(ip) || []).filter(t => now - t < windowMs);
     if (hits.length >= limit) {

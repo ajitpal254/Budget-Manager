@@ -85,3 +85,21 @@ test('runDueRecurring: entry lost in the claim race creates no transactions', as
     Transaction.insertMany = origInsert;
   }
 });
+
+test('receipt signature must match declared type', () => {
+  const { validateReceiptUpload } = require('../lib/receipts');
+  const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  assert.equal(validateReceiptUpload({ mimetype: 'image/png', size: 13, buffer: png }).ok, true);
+  const svgAsPng = Buffer.from('<svg onload=alert(1)></svg>');
+  assert.equal(validateReceiptUpload({ mimetype: 'image/png', size: svgAsPng.length, buffer: svgAsPng }).ok, false);
+});
+
+test('keyed limiter limits per key and skips null keys', () => {
+  const mw = rateLimitMiddleware(1, 60000, (req) => req.key);
+  const run = (key) => { const res = mockRes(); let passed = false; mw({ key }, res, () => { passed = true; }); return passed; };
+  assert.equal(run('a'), true);
+  assert.equal(run('a'), false);
+  assert.equal(run('b'), true);
+  assert.equal(run(null), true);
+  assert.equal(run(null), true);
+});

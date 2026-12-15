@@ -33,8 +33,10 @@ const PBKDF2_ITERATIONS = 310000;
 // Iteration count used before the hardening upgrade; kept so legacy hashes
 // can still be verified (and upgraded on next successful login).
 const LEGACY_PBKDF2_ITERATIONS = 1000;
-const hashPassword = (password, salt, iterations = PBKDF2_ITERATIONS) => {
-  return crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
+// Async so a login burst never blocks the event loop (pbkdf2Sync did).
+const pbkdf2 = require('util').promisify(crypto.pbkdf2);
+const hashPassword = async (password, salt, iterations = PBKDF2_ITERATIONS) => {
+  return (await pbkdf2(password, salt, iterations, 64, 'sha512')).toString('hex');
 };
 
 // Constant-time comparison so hash validity isn't leaked via response timing.
@@ -103,7 +105,7 @@ router.get('/auth/csrf-token', (req, res) => {
 });
 
 // POST /api/auth/register
-router.post('/auth/register', asyncHandler(async (req, res) => {
+router.post('/auth/register', rateLimitMiddleware(10, 60 * 60 * 1000), asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
 
   // Strict type verification to prevent NoSQL query injection attacks
@@ -129,7 +131,7 @@ router.post('/auth/register', asyncHandler(async (req, res) => {
   }
 
   const salt = generateSalt();
-  const hash = hashPassword(password, salt);
+  const hash = await hashPassword(password, salt);
 
   const newUser = new User({
     name: name.trim(),
@@ -167,7 +169,10 @@ router.post('/auth/register', asyncHandler(async (req, res) => {
 // POST /api/auth/login
 // Stricter per-route rate limit (10 attempts / 15 min / IP) on top of the
 // global /api limiter, to slow credential stuffing.
-router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000), asyncHandler(async (req, res) => {
+router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000),
+  // Per-account limit too, so a botnet rotating IPs still can't brute-force one email.
+  rateLimitMiddleware(10, 15 * 60 * 1000, (req) => typeof req.body?.email === 'string' ? `acct:${req.body.email.toLowerCase().trim()}` : null),
+  asyncHandler(async (req, res) => {
   const { email, password } = req.body;
 
   if (typeof email !== 'string' || typeof password !== 'string') {
@@ -178,14 +183,14 @@ router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000), asyncHandler
   if (!user) {
     // Burn the same PBKDF2 cost as a real check so response time doesn't
     // reveal whether the email is registered. Generic error in both cases.
-    hashPassword(password, DUMMY_SALT);
+    await hashPassword(password, DUMMY_SALT);
     return res.status(401).json({ error: 'Invalid email or password' });
   }
 
   // Verify against the iteration count this account's hash was created with,
   // so hashes made before the hardening upgrade still validate.
   const iterations = user.hashIterations || LEGACY_PBKDF2_ITERATIONS;
-  const computedHash = hashPassword(password, user.passwordSalt, iterations);
+  const computedHash = await hashPassword(password, user.passwordSalt, iterations);
   if (!safeHashEquals(computedHash, user.passwordHash)) {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
@@ -194,7 +199,7 @@ router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000), asyncHandler
   // on successful login.
   if (iterations < PBKDF2_ITERATIONS) {
     user.passwordSalt = generateSalt();
-    user.passwordHash = hashPassword(password, user.passwordSalt);
+    user.passwordHash = await hashPassword(password, user.passwordSalt);
     user.hashIterations = PBKDF2_ITERATIONS;
     await user.save();
   }
@@ -815,13 +820,13 @@ router.post('/user/change-password', authMiddleware, asyncHandler(async (req, re
     return res.status(401).json({ error: 'User does not exist.' });
   }
   const iterations = user.hashIterations || LEGACY_PBKDF2_ITERATIONS;
-  const computedHash = hashPassword(currentPassword, user.passwordSalt, iterations);
+  const computedHash = await hashPassword(currentPassword, user.passwordSalt, iterations);
   if (!safeHashEquals(computedHash, user.passwordHash)) {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
 
   user.passwordSalt = generateSalt();
-  user.passwordHash = hashPassword(newPassword, user.passwordSalt);
+  user.passwordHash = await hashPassword(newPassword, user.passwordSalt);
   user.hashIterations = PBKDF2_ITERATIONS;
   await user.save();
 
