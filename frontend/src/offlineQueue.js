@@ -92,7 +92,9 @@ export const replayOutbox = async () => {
         headers: { 'Content-Type': 'application/json' },
         body: entry.body
       });
-      if (!res.ok) break;
+      // 4xx (except 401/408/429) will never succeed on retry: drop it so one
+      // bad entry cannot block everything queued behind it.
+      if (!res.ok && !(res.status >= 400 && res.status < 500 && ![401, 408, 429].includes(res.status))) break;
       synced += 1;
     } catch {
       break; // still offline — keep the rest for next time
@@ -103,3 +105,7 @@ export const replayOutbox = async () => {
   }
   return synced;
 };
+
+// Drop everything queued. Called on logout so one user's pending writes can
+// never replay under the next account that signs in on this browser.
+export const clearOutbox = () => writeQueue([]);

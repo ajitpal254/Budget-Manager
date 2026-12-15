@@ -10,7 +10,7 @@ import { DashboardSkeleton, TransactionsSkeleton, GridSkeleton } from './compone
 import { computeBudgetStatus } from './budgetAlerts.js';
 import { shouldShowPushPrompt, dismissPushPrompt, enablePushNotifications } from './pushNotifications.js';
 import { apiFetch, getCookie } from './api.js';
-import { queuedApiFetch, replayOutbox } from './offlineQueue.js';
+import { queuedApiFetch, replayOutbox, clearOutbox } from './offlineQueue.js';
 import { compressReceiptImage } from './receipt.js';
 import { readReceiptText } from './receiptOcr.js';
 import { parseReceiptText } from './receiptParser.js';
@@ -300,6 +300,7 @@ export default function App() {
     } catch (err) {
       console.error('Logout request failed:', err);
     }
+    clearOutbox();
     // Reset all app state instead of reloading the page, so the PWA shell
     // stays alive and there is no flash. The Auth view renders once user
     // is null.

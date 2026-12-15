@@ -8,12 +8,15 @@ const apiRoutes = require('./routes/api');
 const { parseCookies, rateLimitMiddleware, csrfMiddleware } = require('./middleware/auth');
 const logger = require('./lib/logger');
 const { requestId, requestLog } = require('./middleware/requestLog');
+const errorHandler = require('./middleware/errorHandler');
 
 const app = express();
 app.disable('x-powered-by'); // Don't leak the framework/version in response headers
 // Render sits behind a reverse proxy: trust the first hop so req.ip is the
 // real client IP (the rate limiter keys on it) instead of the proxy address.
-app.set('trust proxy', 1);
+// TRUST_PROXY = number of proxy hops in front of the app (default 1). Set 2
+// when Netlify proxies /api to Render, otherwise every user shares one IP.
+app.set('trust proxy', Number(process.env.TRUST_PROXY ?? 1));
 const PORT = process.env.PORT || 3000;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/budget-manager';
 
@@ -47,7 +50,7 @@ if (process.env.FRONTEND_URL) {
 }
 const corsOptions = {
   origin: allowedOrigins,
-  methods: ['GET', 'POST', 'PUT', 'DELETE'],
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
   allowedHeaders: ['Content-Type', 'x-csrf-token'], // Include CSRF header in CORS
   exposedHeaders: ['x-request-id'], // Let the frontend read the request ID for bug reports
   credentials: true // Allow session cookies over CORS
@@ -117,13 +120,7 @@ app.get('/*splat', (req, res) => {
 // Express Central Error Handler
 // NOTE: the { error: string } response shape is a contract — the frontend
 // reads data.error as a string for toasts. Never leak stacks/internals.
-app.use((err, req, res, _next) => {
-  (req.log || logger).error(
-    { err, method: req.method, url: req.originalUrl || req.url },
-    'Unhandled server error'
-  );
-  res.status(500).json({ error: 'An internal server error occurred.' });
-});
+app.use(errorHandler);
 
 // Self-contained migration script to assign orphaned records to a seeded user.
 //

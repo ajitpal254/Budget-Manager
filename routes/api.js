@@ -361,9 +361,10 @@ router.get('/reports/monthly', authMiddleware, asyncHandler(async (req, res) => 
 // Resolves silently when there is no budget for the category or no
 // threshold was crossed.
 async function checkBudgetThreshold(savedTx) {
+  const catMatch = { $regex: `^${escapeRegExp(savedTx.category)}$`, $options: 'i' };
   const budget = await Budget.findOne({
     userId: savedTx.userId,
-    category: savedTx.category
+    category: catMatch
   });
   if (!budget || !(budget.limit > 0)) return;
 
@@ -372,8 +373,15 @@ async function checkBudgetThreshold(savedTx) {
   const warningPct = user?.settings?.budgetWarningPct ?? 80;
   const dangerPct = user?.settings?.budgetDangerPct ?? 100;
 
+  // Budgets are monthly: only count spend in the saved transaction's month.
+  const d = new Date(savedTx.date);
+  const monthStart = new Date(d.getFullYear(), d.getMonth(), 1);
+  const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1);
   const agg = await Transaction.aggregate([
-    { $match: { userId: savedTx.userId, type: 'expense', category: savedTx.category } },
+    { $match: {
+      userId: savedTx.userId, type: 'expense', category: catMatch,
+      date: { $gte: monthStart, $lt: monthEnd }
+    } },
     { $group: { _id: null, total: { $sum: '$amount' } } }
   ]);
   const total = agg.length ? agg[0].total : 0;
