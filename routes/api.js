@@ -360,6 +360,32 @@ router.get('/reports/monthly', authMiddleware, asyncHandler(async (req, res) => 
   res.send(pdf);
 }));
 
+// GET /api/summary (auth) — income/expense totals and per-category spend for
+// ?month (YYYY-MM, default current), computed in the database so clients
+// don't need to download every transaction to draw a month.
+router.get('/summary', authMiddleware, asyncHandler(async (req, res) => {
+  const m = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : monthKey(new Date());
+  const [y, mo] = m.split('-').map(Number);
+  const rows = await Transaction.aggregate([
+    { $match: { userId: req.user._id, date: { $gte: new Date(y, mo - 1, 1), $lt: new Date(y, mo, 1) } } },
+    { $group: { _id: { type: '$type', category: '$category' }, total: { $sum: '$amount' }, count: { $sum: 1 } } }
+  ]);
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const out = { month: m, income: 0, expense: 0, net: 0, byCategory: [] };
+  for (const r of rows) {
+    if (r._id.type === 'income') out.income += r.total;
+    else {
+      out.expense += r.total;
+      out.byCategory.push({ category: r._id.category, total: round2(r.total), count: r.count });
+    }
+  }
+  out.byCategory.sort((a, b) => b.total - a.total);
+  out.income = round2(out.income);
+  out.expense = round2(out.expense);
+  out.net = round2(out.income - out.expense);
+  res.json(out);
+}));
+
 // Checks whether a newly saved expense pushed its category's total spend
 // across the user's warning/danger budget thresholds (their settings, or
 // the 80/100 defaults), and notifies the user's subscribed devices if so.

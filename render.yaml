@@ -13,3 +13,21 @@ services:
         sync: false # Set manually in the Render dashboard to your MongoDB cluster connection string
       - key: FRONTEND_URL
         sync: false # Set manually in the Render dashboard to your Netlify deployment URL (e.g., https://your-site.netlify.app)
+  - type: cron
+    name: budget-manager-daily
+    env: node
+    plan: free
+    schedule: "0 7 * * *"
+    buildCommand: npm install
+    startCommand: npm run cron
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MONGODB_URI
+        sync: false
+      - key: VAPID_PUBLIC_KEY
+        sync: false
+      - key: VAPID_PRIVATE_KEY
+        sync: false
+      - key: VAPID_SUBJECT
+        sync: false

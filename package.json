@@ -8,6 +8,7 @@
   },
   "scripts": {
     "start": "node server.js",
+    "cron": "node scripts/cron.js",
     "dev": "node server.js",
     "test": "node --test \"tests/*.test.js\"",
     "lint": "oxlint server.js routes models lib middleware tests"
