@@ -19,6 +19,7 @@ const { computeRollover, monthKey } = require('../lib/rollover');
 const { sendDueBillReminders } = require('../lib/billReminders');
 const { buildMonthlyReport } = require('../lib/monthlyReport');
 const { parseTransactionsCsv, dedupeKey } = require('../lib/csvImport');
+const { toCents, fromCents } = require('../lib/money');
 const { parsePagination } = require('../lib/pagination');
 const { validateReceiptUpload, MAX_RECEIPT_BYTES } = require('../lib/receipts');
 const { authMiddleware, parseCookies, rateLimitMiddleware } = require('../middleware/auth');
@@ -356,7 +357,7 @@ router.post('/transactions/import', authMiddleware, asyncHandler(async (req, res
   const existing = await Transaction.find({
     userId: req.user._id,
     date: { $gte: new Date(Math.min(...times) - 86400000), $lte: new Date(Math.max(...times) + 86400000) }
-  }).select('date description category type amount').lean();
+  }).select('date description category type amount'); // not lean: getters turn stored cents back into decimals
   const seen = new Set(existing.map(dedupeKey));
   const fresh = [];
   for (const r of rows) {
@@ -404,20 +405,24 @@ router.get('/summary', authMiddleware, asyncHandler(async (req, res) => {
     { $match: { userId: req.user._id, date: { $gte: new Date(y, mo - 1, 1), $lt: new Date(y, mo, 1) } } },
     { $group: { _id: { type: '$type', category: '$category' }, total: { $sum: '$amount' }, count: { $sum: 1 } } }
   ]);
-  const round2 = (n) => Math.round(n * 100) / 100;
-  const out = { month: m, income: 0, expense: 0, net: 0, byCategory: [] };
+  // Totals are integer cents (exact) until the final conversion.
+  let income = 0, expense = 0;
+  const byCategory = [];
   for (const r of rows) {
-    if (r._id.type === 'income') out.income += r.total;
+    if (r._id.type === 'income') income += r.total;
     else {
-      out.expense += r.total;
-      out.byCategory.push({ category: r._id.category, total: round2(r.total), count: r.count });
+      expense += r.total;
+      byCategory.push({ category: r._id.category, total: r.total, count: r.count });
     }
   }
-  out.byCategory.sort((a, b) => b.total - a.total);
-  out.income = round2(out.income);
-  out.expense = round2(out.expense);
-  out.net = round2(out.income - out.expense);
-  res.json(out);
+  byCategory.sort((a, b) => b.total - a.total);
+  res.json({
+    month: m,
+    income: fromCents(income),
+    expense: fromCents(expense),
+    net: fromCents(income - expense),
+    byCategory: byCategory.map((c) => ({ ...c, total: fromCents(c.total) }))
+  });
 }));
 
 // Checks whether a newly saved expense pushed its category's total spend
@@ -449,9 +454,12 @@ async function checkBudgetThreshold(savedTx) {
     } },
     { $group: { _id: null, total: { $sum: '$amount' } } }
   ]);
-  const total = agg.length ? agg[0].total : 0;
-  const pctBefore = ((total - savedTx.amount) / budget.limit) * 100;
-  const pctNow = (total / budget.limit) * 100;
+  // Cents throughout: the aggregate is stored cents, the documents expose decimals.
+  const totalCents = agg.length ? agg[0].total : 0;
+  const limitCents = toCents(budget.limit);
+  const pctBefore = ((totalCents - toCents(savedTx.amount)) / limitCents) * 100;
+  const pctNow = (totalCents / limitCents) * 100;
+  const total = fromCents(totalCents);
 
   const crossedWarning = pctBefore < warningPct && pctNow >= warningPct;
   const crossedDanger = pctBefore < dangerPct && pctNow >= dangerPct;

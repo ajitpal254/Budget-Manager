@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { moneyField, moneyJson } = require('../lib/money');
 
 const budgetSchema = new mongoose.Schema({
   userId: {
@@ -12,17 +13,16 @@ const budgetSchema = new mongoose.Schema({
     trim: true,
     maxlength: [50, 'Category cannot exceed 50 characters']
   },
-  limit: {
-    type: Number,
-    required: [true, 'Budget limit is required'],
-    min: [0.01, 'Limit must be greater than zero']
-  },
+  // Stored as integer cents (see lib/money.js).
+  limit: moneyField({ required: 'Budget limit is required', label: 'Limit' }),
   rollover: {
     type: Boolean,
     default: false
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  toJSON: moneyJson,
+  toObject: moneyJson
 });
 
 // Enforce unique categories per user

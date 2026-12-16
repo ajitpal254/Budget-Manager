@@ -2,6 +2,7 @@ require('dotenv').config();
 const mongoose = require('mongoose');
 const app = require('./app');
 const logger = require('./lib/logger');
+const { migrateMoneyToCents } = require('./lib/migrations/moneyCents');
 
 const PORT = process.env.PORT || 3000;
 const MONGODB_URI = process.env.MONGODB_URI || 'mongodb://127.0.0.1:27017/budget-manager';
@@ -15,17 +16,31 @@ process.on('uncaughtException', (err) => {
   process.exit(1);
 });
 
-// Establish connection to MongoDB
-mongoose.connect(MONGODB_URI)
-  .then(() => {
+// Connect, migrate, then listen: the port stays closed (so the host's health
+// check keeps failing) until stored data matches what this code expects.
+let server;
+const start = async () => {
+  try {
+    await mongoose.connect(MONGODB_URI);
     logger.info('Successfully connected to MongoDB.');
-    runMigrations();
-  })
-  .catch((err) => {
+  } catch (err) {
     logger.fatal({ err }, 'CRITICAL: MongoDB connection error. Make sure your database is running.');
     process.exit(1); // Exit process on db connection failure
+  }
+  try {
+    await migrateMoneyToCents();
+  } catch (err) {
+    logger.fatal({ err }, 'CRITICAL: money migration failed; refusing to serve.');
+    process.exit(1);
+  }
+  runMigrations();
+  // Bind strictly to loopback in dev/testing, 0.0.0.0 in prod.
+  const host = process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1';
+  server = app.listen(PORT, host, () => {
+    logger.info(`Budget Manager server running on http://${host}:${PORT}`);
   });
-
+};
+start();
 
 // Self-contained migration script to assign orphaned records to a seeded user.
 //
@@ -112,19 +127,14 @@ async function runMigrations() {
   }
 }
 
-// Bind server strictly to loopback interface 127.0.0.1 in dev/testing, bind to 0.0.0.0 in prod
-const host = process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1';
-const server = app.listen(PORT, host, () => {
-  logger.info(`Budget Manager server running on http://${host}:${PORT}`);
-});
-
 // Finish in-flight requests and close the DB on deploy/restart (Render sends SIGTERM).
 const shutdown = (signal) => {
   logger.info({ signal }, 'Shutting down');
-  server.close(async () => {
+  const finish = async () => {
     await mongoose.connection.close().catch(() => {});
     process.exit(0);
-  });
+  };
+  if (server) server.close(finish); else finish(); // not listening yet (still migrating)
   setTimeout(() => process.exit(1), 10000).unref();
 };
 process.on('SIGTERM', () => shutdown('SIGTERM'));
