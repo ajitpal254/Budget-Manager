@@ -99,7 +99,7 @@ test('changing password signs out other sessions', async () => {
   assert.equal((await u.client.get('/api/auth/me')).status, 200);
 });
 
-test('CSV import skips duplicates and reports bad rows', async () => {
+test('CSV and scanned-row imports skip duplicates and report bad rows', async () => {
   const { client } = await registerUser(app, 'Csv');
   const csv = 'date,description,category,type,amount\n2026-01-05,Coffee,Food,expense,3.50\n2026-01-06,Pay,Salary,income,1000\nbad,Oops,Food,expense,1\n';
   const first = await client.post('/api/transactions/import').send({ csv });
@@ -108,6 +108,28 @@ test('CSV import skips duplicates and reports bad rows', async () => {
   const again = await client.post('/api/transactions/import').send({ csv });
   assert.deepEqual([again.body.imported, again.body.duplicates], [0, 2]);
   assert.equal((await client.post('/api/transactions/import').send({ csv: 'a,b\n1,2' })).status, 400);
+
+  // Scan flow (import-rows) shares the validation and dedupe rules.
+  const row = { date: '2026-02-01', description: 'Tim Hortons', category: 'Dining', type: 'expense', amount: 4.35 };
+  const scan = await client.post('/api/transactions/import-rows').send({
+    rows: [row, { ...row, description: 'Pay', category: 'Salary', type: 'income', amount: 2500 }, { ...row, amount: -1 }, 'junk']
+  });
+  assert.equal(scan.status, 201);
+  assert.deepEqual([scan.body.imported, scan.body.duplicates, scan.body.invalid], [2, 0, 2]);
+  assert.deepEqual(scan.body.errors.map((e) => e.line), [3, 4]);
+
+  const scanAgain = await client.post('/api/transactions/import-rows').send({ rows: [row] });
+  assert.deepEqual([scanAgain.body.imported, scanAgain.body.duplicates], [0, 1]);
+
+  // A row imported through the scan flow is a duplicate for the CSV import too.
+  const csvOfScanned = 'date,description,category,type,amount\n2026-02-01,Tim Hortons,Dining,expense,4.35\n';
+  assert.equal((await client.post('/api/transactions/import').send({ csv: csvOfScanned })).body.duplicates, 1);
+
+  assert.equal((await client.post('/api/transactions/import-rows').send({ rows: [] })).status, 400);
+  assert.equal((await client.post('/api/transactions/import-rows').send({ rows: 'x' })).status, 400);
+  assert.equal((await client.post('/api/transactions/import-rows').send({ rows: [{ ...row, amount: -1 }] })).status, 400);
+  const unauth = await request(app).post('/api/transactions/import-rows').send({ rows: [row] });
+  assert.equal(unauth.status, 403); // no CSRF token, rejected before auth
 });
 
 test('summary totals one month, in the database', async () => {

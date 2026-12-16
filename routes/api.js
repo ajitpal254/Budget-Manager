@@ -18,7 +18,8 @@ const { projectForecast } = require('../lib/forecast');
 const { computeRollover, monthKey } = require('../lib/rollover');
 const { sendDueBillReminders } = require('../lib/billReminders');
 const { buildMonthlyReport } = require('../lib/monthlyReport');
-const { parseTransactionsCsv, dedupeKey } = require('../lib/csvImport');
+const { parseTransactionsCsv, validateRow, MAX_ROWS: MAX_IMPORT_ROWS } = require('../lib/csvImport');
+const { importRows } = require('../lib/importTransactions');
 const { parsePagination } = require('../lib/pagination');
 const { validateReceiptUpload, MAX_RECEIPT_BYTES } = require('../lib/receipts');
 const { authMiddleware, parseCookies, rateLimitMiddleware } = require('../middleware/auth');
@@ -352,26 +353,31 @@ router.post('/transactions/import', authMiddleware, asyncHandler(async (req, res
   if (!rows.length) {
     return res.status(400).json({ error: errors[0]?.error || 'No valid rows found.', errors: errors.slice(0, 20) });
   }
-  const times = rows.map((r) => r.date.getTime());
-  const existing = await Transaction.find({
-    userId: req.user._id,
-    date: { $gte: new Date(Math.min(...times) - 86400000), $lte: new Date(Math.max(...times) + 86400000) }
-  }).select('date description category type amount').lean();
-  const seen = new Set(existing.map(dedupeKey));
-  const fresh = [];
-  for (const r of rows) {
-    const k = dedupeKey(r);
-    if (seen.has(k)) continue;
-    seen.add(k); // also dedupes within the file
-    fresh.push({ ...r, userId: req.user._id });
+  const result = await importRows(req.user._id, rows);
+  res.status(201).json({ ...result, invalid: errors.length, errors: errors.slice(0, 20) });
+}));
+
+// POST /api/transactions/import-rows (auth + CSRF) — body { rows: [{ date,
+// description, category, type, amount }] }: rows the user reviewed in the
+// scan-a-statement flow. Same validation and dedupe as the CSV import.
+router.post('/transactions/import-rows', authMiddleware, asyncHandler(async (req, res) => {
+  const input = req.body?.rows;
+  if (!Array.isArray(input) || !input.length) {
+    return res.status(400).json({ error: 'rows must be a non-empty array.' });
   }
-  if (fresh.length) await Transaction.insertMany(fresh);
-  res.status(201).json({
-    imported: fresh.length,
-    duplicates: rows.length - fresh.length,
-    invalid: errors.length,
-    errors: errors.slice(0, 20)
+  if (input.length > MAX_IMPORT_ROWS) {
+    return res.status(400).json({ error: `Too many rows (max ${MAX_IMPORT_ROWS}).` });
+  }
+  const rows = [], errors = [];
+  input.forEach((raw, i) => {
+    const r = validateRow(raw);
+    if (r.error) errors.push({ line: i + 1, error: r.error }); else rows.push(r.row);
   });
+  if (!rows.length) {
+    return res.status(400).json({ error: errors[0].error, errors: errors.slice(0, 20) });
+  }
+  const result = await importRows(req.user._id, rows);
+  res.status(201).json({ ...result, invalid: errors.length, errors: errors.slice(0, 20) });
 }));
 
 // GET /api/reports/monthly (auth) — PDF summary of ?month (YYYY-MM, default
