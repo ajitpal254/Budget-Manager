@@ -18,6 +18,7 @@ const { projectForecast } = require('../lib/forecast');
 const { computeRollover, monthKey } = require('../lib/rollover');
 const { sendDueBillReminders } = require('../lib/billReminders');
 const { buildMonthlyReport } = require('../lib/monthlyReport');
+const { parseTransactionsCsv, dedupeKey } = require('../lib/csvImport');
 const { parsePagination } = require('../lib/pagination');
 const { validateReceiptUpload, MAX_RECEIPT_BYTES } = require('../lib/receipts');
 const { authMiddleware, parseCookies, rateLimitMiddleware } = require('../middleware/auth');
@@ -33,8 +34,10 @@ const PBKDF2_ITERATIONS = 310000;
 // Iteration count used before the hardening upgrade; kept so legacy hashes
 // can still be verified (and upgraded on next successful login).
 const LEGACY_PBKDF2_ITERATIONS = 1000;
-const hashPassword = (password, salt, iterations = PBKDF2_ITERATIONS) => {
-  return crypto.pbkdf2Sync(password, salt, iterations, 64, 'sha512').toString('hex');
+// Async so a login burst never blocks the event loop (pbkdf2Sync did).
+const pbkdf2 = require('util').promisify(crypto.pbkdf2);
+const hashPassword = async (password, salt, iterations = PBKDF2_ITERATIONS) => {
+  return (await pbkdf2(password, salt, iterations, 64, 'sha512')).toString('hex');
 };
 
 // Constant-time comparison so hash validity isn't leaked via response timing.
@@ -103,7 +106,7 @@ router.get('/auth/csrf-token', (req, res) => {
 });
 
 // POST /api/auth/register
-router.post('/auth/register', asyncHandler(async (req, res) => {
+router.post('/auth/register', rateLimitMiddleware(10, 60 * 60 * 1000), asyncHandler(async (req, res) => {
   const { name, email, password } = req.body;
 
   // Strict type verification to prevent NoSQL query injection attacks
@@ -129,7 +132,7 @@ router.post('/auth/register', asyncHandler(async (req, res) => {
   }
 
   const salt = generateSalt();
-  const hash = hashPassword(password, salt);
+  const hash = await hashPassword(password, salt);
 
   const newUser = new User({
     name: name.trim(),
@@ -167,7 +170,10 @@ router.post('/auth/register', asyncHandler(async (req, res) => {
 // POST /api/auth/login
 // Stricter per-route rate limit (10 attempts / 15 min / IP) on top of the
 // global /api limiter, to slow credential stuffing.
-router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000), asyncHandler(async (req, res) => {
+router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000),
+  // Per-account limit too, so a botnet rotating IPs still can't brute-force one email.
+  rateLimitMiddleware(10, 15 * 60 * 1000, (req) => typeof req.body?.email === 'string' ? `acct:${req.body.email.toLowerCase().trim()}` : null),
+  asyncHandler(async (req, res) => {
   const { email, password } = req.body;
 
   if (typeof email !== 'string' || typeof password !== 'string') {
@@ -178,14 +184,14 @@ router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000), asyncHandler
   if (!user) {
     // Burn the same PBKDF2 cost as a real check so response time doesn't
     // reveal whether the email is registered. Generic error in both cases.
-    hashPassword(password, DUMMY_SALT);
+    await hashPassword(password, DUMMY_SALT);
     return res.status(401).json({ error: 'Invalid email or password' });
   }
 
   // Verify against the iteration count this account's hash was created with,
   // so hashes made before the hardening upgrade still validate.
   const iterations = user.hashIterations || LEGACY_PBKDF2_ITERATIONS;
-  const computedHash = hashPassword(password, user.passwordSalt, iterations);
+  const computedHash = await hashPassword(password, user.passwordSalt, iterations);
   if (!safeHashEquals(computedHash, user.passwordHash)) {
     return res.status(401).json({ error: 'Invalid email or password' });
   }
@@ -194,7 +200,7 @@ router.post('/auth/login', rateLimitMiddleware(10, 15 * 60 * 1000), asyncHandler
   // on successful login.
   if (iterations < PBKDF2_ITERATIONS) {
     user.passwordSalt = generateSalt();
-    user.passwordHash = hashPassword(password, user.passwordSalt);
+    user.passwordHash = await hashPassword(password, user.passwordSalt);
     user.hashIterations = PBKDF2_ITERATIONS;
     await user.save();
   }
@@ -335,6 +341,39 @@ router.get('/transactions/export', authMiddleware, asyncHandler(async (req, res)
   res.send('\uFEFF' + lines.join('\n'));
 }));
 
+// POST /api/transactions/import (auth + CSRF) — body { csv: string } in the
+// export format. Valid rows not already present (same day/description/
+// category/type/amount) are inserted; bad rows are reported, not fatal.
+router.post('/transactions/import', authMiddleware, asyncHandler(async (req, res) => {
+  if (typeof req.body?.csv !== 'string') {
+    return res.status(400).json({ error: 'csv must be a string.' });
+  }
+  const { rows, errors } = parseTransactionsCsv(req.body.csv);
+  if (!rows.length) {
+    return res.status(400).json({ error: errors[0]?.error || 'No valid rows found.', errors: errors.slice(0, 20) });
+  }
+  const times = rows.map((r) => r.date.getTime());
+  const existing = await Transaction.find({
+    userId: req.user._id,
+    date: { $gte: new Date(Math.min(...times) - 86400000), $lte: new Date(Math.max(...times) + 86400000) }
+  }).select('date description category type amount').lean();
+  const seen = new Set(existing.map(dedupeKey));
+  const fresh = [];
+  for (const r of rows) {
+    const k = dedupeKey(r);
+    if (seen.has(k)) continue;
+    seen.add(k); // also dedupes within the file
+    fresh.push({ ...r, userId: req.user._id });
+  }
+  if (fresh.length) await Transaction.insertMany(fresh);
+  res.status(201).json({
+    imported: fresh.length,
+    duplicates: rows.length - fresh.length,
+    invalid: errors.length,
+    errors: errors.slice(0, 20)
+  });
+}));
+
 // GET /api/reports/monthly (auth) — PDF summary of ?month (YYYY-MM, default
 // current): totals, spending by category, largest expenses, budget status.
 router.get('/reports/monthly', authMiddleware, asyncHandler(async (req, res) => {
@@ -355,15 +394,42 @@ router.get('/reports/monthly', authMiddleware, asyncHandler(async (req, res) => 
   res.send(pdf);
 }));
 
+// GET /api/summary (auth) — income/expense totals and per-category spend for
+// ?month (YYYY-MM, default current), computed in the database so clients
+// don't need to download every transaction to draw a month.
+router.get('/summary', authMiddleware, asyncHandler(async (req, res) => {
+  const m = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : monthKey(new Date());
+  const [y, mo] = m.split('-').map(Number);
+  const rows = await Transaction.aggregate([
+    { $match: { userId: req.user._id, date: { $gte: new Date(y, mo - 1, 1), $lt: new Date(y, mo, 1) } } },
+    { $group: { _id: { type: '$type', category: '$category' }, total: { $sum: '$amount' }, count: { $sum: 1 } } }
+  ]);
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const out = { month: m, income: 0, expense: 0, net: 0, byCategory: [] };
+  for (const r of rows) {
+    if (r._id.type === 'income') out.income += r.total;
+    else {
+      out.expense += r.total;
+      out.byCategory.push({ category: r._id.category, total: round2(r.total), count: r.count });
+    }
+  }
+  out.byCategory.sort((a, b) => b.total - a.total);
+  out.income = round2(out.income);
+  out.expense = round2(out.expense);
+  out.net = round2(out.income - out.expense);
+  res.json(out);
+}));
+
 // Checks whether a newly saved expense pushed its category's total spend
 // across the user's warning/danger budget thresholds (their settings, or
 // the 80/100 defaults), and notifies the user's subscribed devices if so.
 // Resolves silently when there is no budget for the category or no
 // threshold was crossed.
 async function checkBudgetThreshold(savedTx) {
+  const catMatch = { $regex: `^${escapeRegExp(savedTx.category)}$`, $options: 'i' };
   const budget = await Budget.findOne({
     userId: savedTx.userId,
-    category: savedTx.category
+    category: catMatch
   });
   if (!budget || !(budget.limit > 0)) return;
 
@@ -372,8 +438,15 @@ async function checkBudgetThreshold(savedTx) {
   const warningPct = user?.settings?.budgetWarningPct ?? 80;
   const dangerPct = user?.settings?.budgetDangerPct ?? 100;
 
+  // Budgets are monthly: only count spend in the saved transaction's month.
+  const d = new Date(savedTx.date);
+  const monthStart = new Date(d.getFullYear(), d.getMonth(), 1);
+  const monthEnd = new Date(d.getFullYear(), d.getMonth() + 1, 1);
   const agg = await Transaction.aggregate([
-    { $match: { userId: savedTx.userId, type: 'expense', category: savedTx.category } },
+    { $match: {
+      userId: savedTx.userId, type: 'expense', category: catMatch,
+      date: { $gte: monthStart, $lt: monthEnd }
+    } },
     { $group: { _id: null, total: { $sum: '$amount' } } }
   ]);
   const total = agg.length ? agg[0].total : 0;
@@ -807,13 +880,13 @@ router.post('/user/change-password', authMiddleware, asyncHandler(async (req, re
     return res.status(401).json({ error: 'User does not exist.' });
   }
   const iterations = user.hashIterations || LEGACY_PBKDF2_ITERATIONS;
-  const computedHash = hashPassword(currentPassword, user.passwordSalt, iterations);
+  const computedHash = await hashPassword(currentPassword, user.passwordSalt, iterations);
   if (!safeHashEquals(computedHash, user.passwordHash)) {
     return res.status(401).json({ error: 'Current password is incorrect.' });
   }
 
   user.passwordSalt = generateSalt();
-  user.passwordHash = hashPassword(newPassword, user.passwordSalt);
+  user.passwordHash = await hashPassword(newPassword, user.passwordSalt);
   user.hashIterations = PBKDF2_ITERATIONS;
   await user.save();
 

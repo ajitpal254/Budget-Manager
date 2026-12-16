@@ -5,7 +5,7 @@ const logger = require('../lib/logger');
 
 // Helper to manually parse cookies
 const parseCookies = (cookieHeader) => {
-  const cookies = {};
+  const cookies = Object.create(null); // no prototype: cookie names are attacker-controlled
   if (cookieHeader) {
     cookieHeader.split(';').forEach(cookie => {
       const parts = cookie.split('=');
@@ -18,26 +18,34 @@ const parseCookies = (cookieHeader) => {
 };
 
 // 1. Rate Limiting Middleware (IP-based, in-memory)
-// NOTE: requires `app.set('trust proxy', 1)` (set in server.js) so req.ip is
-// the real client IP behind Render's reverse proxy.
-const rateLimitStore = {};
-const rateLimitMiddleware = (limit = 150, windowMs = 15 * 60 * 1000) => {
-  return (req, res, next) => {
-    const ip = req.ip || req.socket.remoteAddress;
-    const now = Date.now();
-
-    if (!rateLimitStore[ip]) {
-      rateLimitStore[ip] = [];
+// NOTE: requires `app.set('trust proxy', ...)` (set in server.js) so req.ip is
+// the real client IP behind the reverse proxy.
+// Each limiter owns its own store: sharing one made the strict login limit
+// count every API call from the IP. A sweep evicts idle IPs so the store
+// cannot grow without bound.
+// shortcut: per-process memory, resets on restart and is not shared across
+// instances; move to Mongo/Redis if the app ever runs more than one instance.
+// keyFn(req) overrides the default per-IP key; returning null skips limiting.
+const rateLimitMiddleware = (limit = 150, windowMs = 15 * 60 * 1000, keyFn) => {
+  const store = new Map(); // ip -> [timestamps]
+  setInterval(() => {
+    const cutoff = Date.now() - windowMs;
+    for (const [ip, hits] of store) {
+      if (!hits.length || hits[hits.length - 1] < cutoff) store.delete(ip);
     }
+  }, Math.min(windowMs, 60 * 1000)).unref();
 
-    // Clean up outdated timestamps
-    rateLimitStore[ip] = rateLimitStore[ip].filter(timestamp => now - timestamp < windowMs);
-
-    if (rateLimitStore[ip].length >= limit) {
+  return (req, res, next) => {
+    const ip = keyFn ? keyFn(req) : (req.ip || req.socket.remoteAddress);
+    if (ip === null) return next();
+    const now = Date.now();
+    const hits = (store.get(ip) || []).filter(t => now - t < windowMs);
+    if (hits.length >= limit) {
+      store.set(ip, hits);
       return res.status(429).json({ error: 'Too many requests. Please try again later.' });
     }
-
-    rateLimitStore[ip].push(now);
+    hits.push(now);
+    store.set(ip, hits);
     next();
   };
 };

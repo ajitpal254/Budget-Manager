@@ -157,9 +157,34 @@ export default function Transactions({ transactions, formatCurrency, formatDate,
     }
   };
 
+  const handleImportCsv = async (e) => {
+    const file = e.target.files && e.target.files[0];
+    e.target.value = ''; // allow re-picking the same file
+    if (!file) return;
+    try {
+      const csv = await file.text();
+      const res = await apiFetch('/api/transactions/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ csv })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `Import failed (${res.status})`);
+      pushToast('success', `Imported ${data.imported}, skipped ${data.duplicates} duplicate(s)${data.invalid ? `, ${data.invalid} invalid row(s)` : ''}.`);
+      if (onChanged) onChanged();
+    } catch (err) {
+      console.error('Error importing transactions:', err);
+      pushToast('error', err.message || 'Could not import transactions.');
+    }
+  };
+
   return (
     <div className="tab-view active">
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: '1rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginBottom: '1rem' }}>
+        <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
+          Import CSV
+          <input type="file" accept=".csv,text/csv" onChange={handleImportCsv} style={{ display: 'none' }} />
+        </label>
         <button className="btn btn-secondary" onClick={handleExportCsv}>
           Export CSV
         </button>

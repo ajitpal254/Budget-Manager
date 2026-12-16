@@ -55,5 +55,7 @@ const transactionSchema = new mongoose.Schema({
 
 // The list views always query by user and sort newest-first.
 transactionSchema.index({ userId: 1, date: -1 });
+// Summaries, budget alerts and rollover filter by type/category within a date range.
+transactionSchema.index({ userId: 1, type: 1, category: 1, date: -1 });
 
 module.exports = mongoose.model('Transaction', transactionSchema);
