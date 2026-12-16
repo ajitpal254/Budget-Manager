@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { apiFetch } from '../api';
 import { getPendingCount, onOutboxChange } from '../offlineQueue';
 import Recurring from './Recurring';
+import ScanDocument from './ScanDocument';
 
 const PAGE_SIZE = 8;
 // The ledger now pages and filters on the server. The `transactions` prop
@@ -157,6 +158,8 @@ export default function Transactions({ transactions, formatCurrency, formatDate,
     }
   };
 
+  const [scanOpen, setScanOpen] = useState(false);
+
   const handleImportCsv = async (e) => {
     const file = e.target.files && e.target.files[0];
     e.target.value = ''; // allow re-picking the same file
@@ -181,6 +184,9 @@ export default function Transactions({ transactions, formatCurrency, formatDate,
   return (
     <div className="tab-view active">
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginBottom: '1rem' }}>
+        <button className="btn btn-secondary" onClick={() => setScanOpen(true)}>
+          Scan statement / bill
+        </button>
         <label className="btn btn-secondary" style={{ cursor: 'pointer' }}>
           Import CSV
           <input type="file" accept=".csv,text/csv" onChange={handleImportCsv} style={{ display: 'none' }} />
@@ -189,6 +195,14 @@ export default function Transactions({ transactions, formatCurrency, formatDate,
           Export CSV
         </button>
       </div>
+      {scanOpen && (
+        <ScanDocument
+          categories={categories}
+          pushToast={pushToast}
+          onClose={() => setScanOpen(false)}
+          onImported={() => { if (onChanged) onChanged(); }}
+        />
+      )}
       {pendingCount > 0 && (
         <div
           role="status"

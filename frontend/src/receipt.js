@@ -6,7 +6,9 @@
 
 const MAX_EDGE = 1600;
 
-export async function compressReceiptImage(file) {
+// Receipts are bounded for upload size. Callers that only OCR the image
+// (statements: dense small print) pass a larger edge and higher quality.
+export async function compressReceiptImage(file, { maxEdge = MAX_EDGE, quality = 0.7 } = {}) {
   let bitmap = null;
   let objectUrl = null;
   try {
@@ -25,7 +27,7 @@ export async function compressReceiptImage(file) {
     }
     const width = bitmap.width;
     const height = bitmap.height;
-    const scale = Math.max(width, height) > MAX_EDGE ? MAX_EDGE / Math.max(width, height) : 1;
+    const scale = Math.max(width, height) > maxEdge ? maxEdge / Math.max(width, height) : 1;
     const w = Math.max(1, Math.round(width * scale));
     const h = Math.max(1, Math.round(height * scale));
     const canvas = document.createElement('canvas');
@@ -36,7 +38,7 @@ export async function compressReceiptImage(file) {
       canvas.toBlob(
         (blob) => (blob ? resolve(blob) : reject(new Error('Could not compress image'))),
         'image/jpeg',
-        0.7
+        quality
       );
     });
   } finally {

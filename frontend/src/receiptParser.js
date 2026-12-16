@@ -108,7 +108,7 @@ function extractDate(lines) {
   return null;
 }
 
-function guessCategory(merchant, text) {
+export function guessCategory(merchant, text) {
   const haystacks = [merchant, text].filter(Boolean).map((s) => ` ${s.toLowerCase()} `);
   for (const { category, keywords } of CATEGORY_KEYWORDS) {
     for (const kw of keywords) {
