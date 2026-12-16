@@ -14,6 +14,7 @@
     "lint": "oxlint server.js routes models lib middleware tests"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
     "compression": "^1.8.2",
     "cors": "^2.8.6",
     "dotenv": "^18.0.9",
@@ -23,6 +24,7 @@
     "pdfkit": "^0.20.2",
     "pino": "^10.4.0",
     "proxy-addr": "^2.0.8",
+    "tesseract.js": "7.0.0",
     "web-push": "^3.6.7"
   },
   "devDependencies": {
