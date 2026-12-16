@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { moneyField, moneyJson } = require('../lib/money');
 
 const goalSchema = new mongoose.Schema({
   userId: {
@@ -12,21 +13,16 @@ const goalSchema = new mongoose.Schema({
     trim: true,
     maxlength: [100, 'Goal name cannot exceed 100 characters']
   },
-  target: {
-    type: Number,
-    required: [true, 'Target amount is required'],
-    min: [0.01, 'Target must be greater than zero']
-  },
-  current: {
-    type: Number,
-    default: 0,
-    min: [0, 'Current savings cannot be negative']
-  },
+  // Both stored as integer cents (see lib/money.js).
+  target: moneyField({ required: 'Target amount is required', label: 'Target' }),
+  current: { ...moneyField({ minCents: 0, label: 'Current savings' }), default: 0 },
   deadline: {
     type: Date
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  toJSON: moneyJson,
+  toObject: moneyJson
 });
 
 // Goals are always listed per user.

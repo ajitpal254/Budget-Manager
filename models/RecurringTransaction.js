@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { moneyField, moneyJson } = require('../lib/money');
 
 const FREQUENCIES = ['weekly', 'biweekly', 'monthly', 'yearly'];
 
@@ -22,11 +23,8 @@ const recurringTransactionSchema = new mongoose.Schema({
     trim: true,
     maxlength: [100, 'Description cannot exceed 100 characters']
   },
-  amount: {
-    type: Number,
-    required: [true, 'Amount is required'],
-    min: [0.01, 'Amount must be greater than zero']
-  },
+  // Stored as integer cents (see lib/money.js).
+  amount: moneyField({ required: 'Amount is required' }),
   category: {
     type: String,
     required: [true, 'Category is required'],
@@ -54,7 +52,9 @@ const recurringTransactionSchema = new mongoose.Schema({
     default: null
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  toJSON: moneyJson,
+  toObject: moneyJson
 });
 
 // The due-check always queries by user and next run date.

@@ -125,6 +125,10 @@ test('CSV and scanned-row imports skip duplicates and report bad rows', async ()
   const csvOfScanned = 'date,description,category,type,amount\n2026-02-01,Tim Hortons,Dining,expense,4.35\n';
   assert.equal((await client.post('/api/transactions/import').send({ csv: csvOfScanned })).body.duplicates, 1);
 
+  // Imported amounts are stored as cents and read back exactly.
+  const feb = (await client.get('/api/summary?month=2026-02')).body;
+  assert.deepEqual([feb.expense, feb.income], [4.35, 2500]);
+
   assert.equal((await client.post('/api/transactions/import-rows').send({ rows: [] })).status, 400);
   assert.equal((await client.post('/api/transactions/import-rows').send({ rows: 'x' })).status, 400);
   assert.equal((await client.post('/api/transactions/import-rows').send({ rows: [{ ...row, amount: -1 }] })).status, 400);
