@@ -1,4 +1,5 @@
 const mongoose = require('mongoose');
+const { moneyField, moneyJson } = require('../lib/money');
 
 const transactionSchema = new mongoose.Schema({
   userId: {
@@ -12,11 +13,8 @@ const transactionSchema = new mongoose.Schema({
     trim: true,
     maxlength: [100, 'Description cannot exceed 100 characters']
   },
-  amount: {
-    type: Number,
-    required: [true, 'Amount is required'],
-    min: [0.01, 'Amount must be greater than zero']
-  },
+  // Stored as integer cents (see lib/money.js).
+  amount: moneyField({ required: 'Amount is required' }),
   type: {
     type: String,
     required: [true, 'Type is required'],
@@ -50,7 +48,9 @@ const transactionSchema = new mongoose.Schema({
     }
   }
 }, {
-  timestamps: true
+  timestamps: true,
+  toJSON: moneyJson,
+  toObject: moneyJson
 });
 
 // The list views always query by user and sort newest-first.
