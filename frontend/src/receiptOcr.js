@@ -15,9 +15,14 @@ export async function readReceiptText(blob, onProgress) {
   // browser UMD build directly; vite code-splits it into a lazy chunk.
   const mod = await import('tesseract.js/dist/tesseract.min.js');
   const Tesseract = mod && mod.default ? mod.default : mod;
+  // The worker, wasm core and language data come from our own origin (/ocr,
+  // see lib/ocrAssets.js) instead of the jsdelivr default, so no third-party
+  // script runs and the CSP stays at 'self'. They must be absolute URLs: the
+  // worker is started from a blob, where relative paths do not resolve.
+  //
   // NOTE: gzip:true is REQUIRED. tesseract.js v7 defaults gzip to falsy, so
-  // it fetches `eng.traineddata` (uncompressed) from the CDN — but only
-  // `eng.traineddata.gz` exists there, so the fetch 404s. Worse, v7's
+  // it fetches `eng.traineddata` (uncompressed) — but only
+  // `eng.traineddata.gz` exists, so the fetch 404s. Worse, v7's
   // createWorker swallows load errors (`.catch(() => {})`), leaving the
   // promise pending forever — the UI hangs at "Reading receipt… 0%".
   // With gzip:true it fetches the real .gz file and gunzips it in-worker.
@@ -25,6 +30,7 @@ export async function readReceiptText(blob, onProgress) {
   // The createWorkerTimeout below is a safety net: if the engine ever hangs
   // again (network stall, blocked CDN), we reject instead of hanging forever
   // so the UI can fall back to manual entry.
+  const origin = globalThis.location.origin;
   let timeoutId;
   const createWorkerTimeout = new Promise((_, reject) => {
     timeoutId = setTimeout(() => reject(new Error('OCR engine timed out while loading (60s)')), 60000);
@@ -33,6 +39,9 @@ export async function readReceiptText(blob, onProgress) {
   try {
     worker = await Promise.race([
       Tesseract.createWorker('eng', undefined, {
+        workerPath: `${origin}/ocr/worker.min.js`,
+        corePath: `${origin}/ocr/core`,
+        langPath: `${origin}/ocr/lang`,
         gzip: true,
         logger: (m) => {
           if (!onProgress || !m || typeof m.progress !== 'number') return;

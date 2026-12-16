@@ -20,6 +20,7 @@ test('passes gzip:true to createWorker so the .gz language data is fetched', asy
   const mock = await import('./mocks/tesseract.mock.js');
   mock.__resetCapturedOptions();
 
+  globalThis.location = { origin: 'https://app.test' }; // node has none; the browser always does
   const seen = [];
   const text = await readReceiptText(new Blob(['x']), (p) => seen.push(p));
 
@@ -27,6 +28,11 @@ test('passes gzip:true to createWorker so the .gz language data is fetched', asy
   assert.ok(captured, 'createWorker should have been called');
   assert.equal(captured.langs, 'eng');
   assert.equal(captured.options.gzip, true, 'gzip must be true to fetch eng.traineddata.gz (not the 404ing uncompressed file)');
+  // Engine files come from our own origin as absolute URLs (the worker runs from a blob).
+  assert.deepEqual(
+    [captured.options.workerPath, captured.options.corePath, captured.options.langPath],
+    ['https://app.test/ocr/worker.min.js', 'https://app.test/ocr/core', 'https://app.test/ocr/lang']
+  );
   assert.equal(text, 'MOCK TEXT');
   assert.ok(seen.length > 0, 'progress callback should fire');
   assert.ok(seen[seen.length - 1] === 100, 'progress should reach 100%');

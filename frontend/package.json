@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "build:netlify": "vite build && echo \"/api/* ${BACKEND_URL}/api/:splat 200\" > ../public/_redirects && echo \"/* /index.html 200\" >> ../public/_redirects",
+    "build:netlify": "vite build && echo \"/api/* ${BACKEND_URL}/api/:splat 200\" > ../public/_redirects && echo \"/ocr/* ${BACKEND_URL}/ocr/:splat 200\" >> ../public/_redirects && echo \"/* /index.html 200\" >> ../public/_redirects",
     "lint": "oxlint",
     "preview": "vite preview"
   },
@@ -14,7 +14,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "recharts": "^3.10.1",
-    "tesseract.js": "^7.0.0"
+    "tesseract.js": "7.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

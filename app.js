@@ -9,6 +9,8 @@ const apiRoutes = require('./routes/api');
 const { parseCookies, rateLimitMiddleware, csrfMiddleware } = require('./middleware/auth');
 const { requestId, requestLog } = require('./middleware/requestLog');
 const errorHandler = require('./middleware/errorHandler');
+const { ocrAssets } = require('./lib/ocrAssets');
+const { CSP } = require('./lib/csp');
 
 const app = express();
 app.disable('x-powered-by'); // Don't leak the framework/version in response headers
@@ -60,15 +62,8 @@ app.use((req, res, next) => {
   // Authenticated API data must never sit in shared/browser caches.
   if (req.path.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  res.setHeader('Content-Security-Policy', 
-    "default-src 'self'; " +
-    "script-src 'self' https://cdn.jsdelivr.net; " + // tesseract.js OCR core (lazy-loaded)
-    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; " + // Google fonts style
-    "font-src 'self' https://fonts.gstatic.com; " +
-    "img-src 'self' data:; " +
-    "connect-src 'self' https://cdn.jsdelivr.net; " + // tesseract.js language data
-    "worker-src 'self' blob:;" // tesseract.js OCR runs in a blob worker
-  );
+  res.setHeader('Content-Security-Policy', CSP);
+
   next();
 });
 
@@ -77,6 +72,7 @@ app.use((req, res, next) => {
 // benefits.
 // Serve frontend static assets from 'public' directory
 app.use(compression());
+app.use('/ocr', ocrAssets());
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Liveness probe for the host (Render health checks, uptime monitors).
