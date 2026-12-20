@@ -29,6 +29,7 @@ struct ContentView: View {
                 if let error { Text(error).foregroundStyle(.red) }
             }
             .padding()
+            .background(Theme.background.ignoresSafeArea())
             .navigationTitle("Maskproof")
             .toolbar {
                 PhotosPicker("Import", selection: $pick, matching: .images)
