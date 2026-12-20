@@ -6,7 +6,8 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
@@ -79,23 +80,28 @@ fun EditorScreen(bitmap: Bitmap, originalHad: List<String>, onClose: () -> Unit)
                                     ?.let { model = model.remove(it.id) }
                             }
                         }
+                        // Custom drag so the box starts at the finger-down point, not after touch slop;
+                        // otherwise the first ~20px of every drag would stay uncovered.
                         .pointerInput(Unit) {
-                            detectDragGestures(
-                                onDragStart = { drag = it to it },
-                                onDrag = { change, _ -> drag = drag?.let { d -> d.first to change.position } },
-                                onDragEnd = {
-                                    drag?.let { (a, b) ->
-                                        val w = size.width.toFloat(); val h = size.height.toFloat()
-                                        val r = NormRect(
-                                            (minOf(a.x, b.x) / w).coerceIn(0f, 1f), (minOf(a.y, b.y) / h).coerceIn(0f, 1f),
-                                            (maxOf(a.x, b.x) / w).coerceIn(0f, 1f), (maxOf(a.y, b.y) / h).coerceIn(0f, 1f),
-                                        )
-                                        if (r.right - r.left > 0.01f && r.bottom - r.top > 0.01f) model = model.add(Region(r, style = style))
-                                    }
-                                    drag = null
-                                },
-                                onDragCancel = { drag = null },
-                            )
+                            awaitEachGesture {
+                                val down = awaitFirstDown(requireUnconsumed = false)
+                                drag = down.position to down.position
+                                while (true) {
+                                    val c = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
+                                    if (!c.pressed) break
+                                    drag = down.position to c.position
+                                    c.consume()
+                                }
+                                drag?.let { (a, b) ->
+                                    val w = size.width.toFloat(); val h = size.height.toFloat()
+                                    val r = NormRect(
+                                        (minOf(a.x, b.x) / w).coerceIn(0f, 1f), (minOf(a.y, b.y) / h).coerceIn(0f, 1f),
+                                        (maxOf(a.x, b.x) / w).coerceIn(0f, 1f), (maxOf(a.y, b.y) / h).coerceIn(0f, 1f),
+                                    )
+                                    if (r.right - r.left > 0.01f && r.bottom - r.top > 0.01f) model = model.add(Region(r, style = style))
+                                }
+                                drag = null
+                            }
                         },
                 ) {
                     model.regions.forEach {
