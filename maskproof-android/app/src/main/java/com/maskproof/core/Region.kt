@@ -6,6 +6,8 @@ import kotlin.math.floor
 
 enum class RegionKind { MANUAL, FACE, TEXT, BARCODE, PLATE }
 
+enum class RedactStyle { BLACKOUT, PIXELATE, BLUR }
+
 data class PixelRect(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
 /** Rect in 0..1 image coordinates, origin top-left. */
@@ -24,5 +26,6 @@ data class Region(
     val kind: RegionKind = RegionKind.MANUAL,
     /** Auto-detected regions start unaccepted until the user confirms them (Phase 2). */
     val accepted: Boolean = true,
+    val style: RedactStyle = RedactStyle.BLACKOUT,
     val id: String = UUID.randomUUID().toString(),
 )

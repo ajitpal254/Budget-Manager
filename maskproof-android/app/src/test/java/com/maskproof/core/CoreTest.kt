@@ -32,4 +32,8 @@ class CoreTest {
         assertTrue(m.regions.isEmpty())
         assertEquals(listOf(r), m.undo().regions)
     }
+
+    @Test fun regionDefaultsToBlackout() {
+        assertEquals(RedactStyle.BLACKOUT, Region(NormRect(0f, 0f, 1f, 1f)).style)
+    }
 }
